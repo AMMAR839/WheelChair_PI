@@ -1,0 +1,25 @@
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode name="RetryWithNewPath" number_of_retries="1">
+      <PipelineSequence name="TrackWaypoints">
+        <RateController hz="2.0">
+          <ReactiveSequence>
+            <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="0.7"/>
+            <Fallback name="PlanRemainingWaypointsIfNeeded">
+              <ReactiveSequence name="KeepValidPath">
+                <Inverter>
+                  <GlobalUpdatedGoal/>
+                </Inverter>
+                <IsPathValid path="{path}"/>
+              </ReactiveSequence>
+              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"
+                                       server_timeout="250"/>
+            </Fallback>
+          </ReactiveSequence>
+        </RateController>
+        <FollowPath path="{path}" controller_id="FollowPath" server_timeout="250"/>
+      </PipelineSequence>
+      <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased" server_timeout="250"/>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

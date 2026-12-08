@@ -1,0 +1,33 @@
+# Profil uji Nav2 Lingkar Teknik dari pengukuran satu sumbu.
+# Maju memakai laju XY dari perubahan pose GLIM, belok memakai laju yaw.
+# Pasangan berisi [m/s atau rad/s, besar permintaan ternormalisasi].
+bridge_config_sha256: e6a557b68ab16921c578d216e030b01b292ebce0343124e89e0e80a6eff471ea
+mount_translation_m: {x: -0.20, y: 0.0, z: 1.53}
+# RPY pemasangan yang digunakan pada pratinjau. IMU saat awal rekaman
+# 22 November mendukung roll sekitar 0.05° dan pitch sekitar +12.82°.
+mount_rpy_deg: [0.0, 12.5, 0.0]
+
+# Uji 55 kg di lantai kasar: kecepatan_bertahap_20261202_225132_128007.
+# B=0x0B10 dan B=0x0B20 juga tercatat bergerak di lantai halus.
+forward:
+  - [0.300568295, 0.088599348534]  # B=0x0B10
+  - [0.329008216, 0.093811074919]  # B=0x0B20
+  - [0.388811, 0.104234527687]     # B=0x0B40
+  # B=0x0B80: uji 55 kg di lantai halus, kecepatan_bertahap_20261202_235835_729688.
+  - [0.410471, 0.125081433225]
+  # 6 Desember, manual A=0x07FF B=0x0FF1, median odometri 1.544 m/s.
+  - [1.54, 0.4954397394136808]
+
+# Belok masih memakai pengukuran 17 November. Data 55 kg belum mendukung
+# kurva belok pada rentang perintah dan laju putar yang dipakai Nav2.
+# Sumber: hex_review_20261117_074120 dan speed_review_20261117_093719_100319.
+left:
+  - [0.135046635, 0.000390625000]  # A=0x0AC0, small tracking corrections
+  - [0.209637075, 0.050000000000]  # A=0x0AE0
+  - [0.400273025, 0.300000000000]  # A=0x0B80, mean yaw rate in 5 s trial
+
+right:
+  - [0.131369511, 0.000355113636]  # A=0x0560, small tracking corrections
+  - [0.243511870, 0.045454545455]  # A=0x0540
+  - [0.245630988, 0.090909090909]  # A=0x0520
+  - [0.314203966, 0.136363636364]  # A=0x0500

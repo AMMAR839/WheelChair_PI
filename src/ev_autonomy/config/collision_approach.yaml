@@ -1,0 +1,18 @@
+collision_monitor:
+  ros__parameters:
+    polygons: [WheelchairStop, WheelchairApproach]
+    WheelchairStop:
+      # Pertahankan jangkauan STOP depan dari poros. Lebar di bagian jauh
+      # mengikuti tapak lurus (setengah lebar 0,33 m) dengan ruang 0,09 m.
+      # Proteksi belakang tetap mencapai x=-0,60 m dari poros.
+      points: [3.50, 0.42, 3.50, -0.42, 1.175, -0.48, -0.60, -0.48, -0.60, 0.48, 1.175, 0.48]
+    WheelchairApproach:
+      type: polygon
+      action_type: approach
+      footprint_topic: /local_costmap/published_footprint
+      # Gunakan tapak dan arah perintah saat ini untuk mengurangi laju sebelum STOP.
+      time_before_collision: 3.0
+      simulation_time_step: 0.1
+      max_points: 5
+      visualize: true
+      polygon_pub_topic: /navigation/approach_footprint

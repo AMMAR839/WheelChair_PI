@@ -1,0 +1,17 @@
+repositories:
+  glim:
+    type: git
+    url: https://github.com/koide3/glim.git
+    version: 65a5562c6b8906e60693c63cc0c95de885426352
+  glim_ros2:
+    type: git
+    url: https://github.com/koide3/glim_ros2.git
+    version: bb1d12a8a4ee24f8620da8bb30b585fb1a2b6846
+  lidar_localization_ros2:
+    type: git
+    url: https://github.com/rsasaki0109/lidar_localization_ros2.git
+    version: 71dfd23f4ac806a127e53bd44354d663277e2cc7
+  ndt_omp_ros2:
+    type: git
+    url: https://github.com/rsasaki0109/ndt_omp_ros2.git
+    version: 41bdfba539bb4fe8becd4bc6cf9cd5e5ad35dab1

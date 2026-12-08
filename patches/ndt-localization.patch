@@ -1,0 +1,198 @@
+diff --git a/include/lidar_localization/lidar_localization_component.hpp b/include/lidar_localization/lidar_localization_component.hpp
+index cb9d7c9..f8c2f02 100644
+--- a/include/lidar_localization/lidar_localization_component.hpp
++++ b/include/lidar_localization/lidar_localization_component.hpp
+@@ -102,6 +102,8 @@ public:
+   double scan_min_range_;
+   double scan_period_;
+   double score_threshold_;
++  bool require_scan_match_{false};
++  bool publish_path_{true};
+   double ndt_resolution_;
+   double ndt_step_size_;
+   double transform_epsilon_;
+diff --git a/param/localization.yaml b/param/localization.yaml
+index 46180fe..26a6091 100644
+--- a/param/localization.yaml
++++ b/param/localization.yaml
+@@ -12,7 +12,7 @@
+       scan_min_range: 1.0
+       scan_period: 0.1
+       use_pcd_map: true
+-      map_path: ""
++      map_path: "/home/nvidia/Documents/map/map.pcd"
+       set_initial_pose: true
+       initial_pose_x: 0.0
+       initial_pose_y: 0.0
+@@ -20,7 +20,7 @@
+       initial_pose_qx: 0.0
+       initial_pose_qy: 0.0
+       initial_pose_qz: 0.0
+-      initial_pose_qw: 0.0
++      initial_pose_qw: 1.0
+       use_odom: false
+       use_imu: false
+       enable_debug: true
+diff --git a/src/lidar_localization_component.cpp b/src/lidar_localization_component.cpp
+index a63ccba..6d2579a 100644
+--- a/src/lidar_localization_component.cpp
++++ b/src/lidar_localization_component.cpp
+@@ -1,4 +1,9 @@
+ #include <lidar_localization/lidar_localization_component.hpp>
++
++#include <cmath>
++#include <cstdlib>
++#include <string>
++
+ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
+ : rclcpp_lifecycle::LifecycleNode("lidar_localization", options),
+   clock_(RCL_ROS_TIME),
+@@ -11,6 +16,8 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
+   declare_parameter("base_frame_id", "base_link");
+   declare_parameter("registration_method", "NDT");
+   declare_parameter("score_threshold", 2.0);
++  declare_parameter("require_scan_match", false);
++  declare_parameter("publish_path", true);
+   declare_parameter("ndt_resolution", 1.0);
+   declare_parameter("ndt_step_size", 0.1);
+   declare_parameter("ndt_max_iterations", 35);
+@@ -84,7 +91,10 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
+ 
+   if (use_pcd_map_) {
+     pcl::PointCloud<pcl::PointXYZI>::Ptr map_cloud_ptr(new pcl::PointCloud<pcl::PointXYZI>);
+-    pcl::io::loadPCDFile(map_path_, *map_cloud_ptr);
++    if (pcl::io::loadPCDFile(map_path_, *map_cloud_ptr) < 0 || map_cloud_ptr->empty()) {
++      RCLCPP_ERROR(get_logger(), "Cannot load a nonempty localization map: %s", map_path_.c_str());
++      return CallbackReturn::FAILURE;
++    }
+     RCLCPP_INFO(get_logger(), "Map Size %ld", map_cloud_ptr->size());
+ 
+     sensor_msgs::msg::PointCloud2::SharedPtr map_msg_ptr(new sensor_msgs::msg::PointCloud2);
+@@ -158,6 +168,8 @@ void PCLLocalization::initializeParameters()
+   get_parameter("base_frame_id", base_frame_id_);
+   get_parameter("registration_method", registration_method_);
+   get_parameter("score_threshold", score_threshold_);
++  get_parameter("require_scan_match", require_scan_match_);
++  get_parameter("publish_path", publish_path_);
+   get_parameter("ndt_resolution", ndt_resolution_);
+   get_parameter("ndt_step_size", ndt_step_size_);
+   get_parameter("ndt_num_threads", ndt_num_threads_);
+@@ -229,8 +241,12 @@ void PCLLocalization::initializePubSub()
+     "odom", rclcpp::SensorDataQoS(),
+     std::bind(&PCLLocalization::odomReceived, this, std::placeholders::_1));
+ 
++  // Scan matching can take longer than one scan period. Match the latest
++  // available scan instead of spending cycles on queued, outdated poses.
++  auto cloud_qos = rclcpp::SensorDataQoS();
++  cloud_qos.keep_last(1);
+   cloud_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
+-    "cloud", rclcpp::SensorDataQoS(),
++    "cloud", cloud_qos,
+     std::bind(&PCLLocalization::cloudReceived, this, std::placeholders::_1));
+ 
+   imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
+@@ -297,9 +313,12 @@ void PCLLocalization::initialPoseReceived(const geometry_msgs::msg::PoseWithCova
+   }
+   initialpose_recieved_ = true;
+   corrent_pose_with_cov_stamped_ptr_ = msg;
+-  pose_pub_->publish(*corrent_pose_with_cov_stamped_ptr_);
+-
+-  cloudReceived(last_scan_ptr_);
++  if (!require_scan_match_) {
++    pose_pub_->publish(*corrent_pose_with_cov_stamped_ptr_);
++    if (last_scan_ptr_) {
++      cloudReceived(last_scan_ptr_);
++    }
++  }
+   RCLCPP_INFO(get_logger(), "initialPoseReceived end");
+ }
+ 
+@@ -423,8 +442,21 @@ void PCLLocalization::imuReceived(const sensor_msgs::msg::Imu::ConstSharedPtr ms
+ 
+ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
+ {
+-  if (!map_recieved_ || !initialpose_recieved_) {return;}
+-  RCLCPP_INFO(get_logger(), "cloudReceived");
++  if (!map_recieved_ || !initialpose_recieved_ || !msg || msg->data.empty() ||
++    !pose_pub_->is_activated())
++  {
++    return;
++  }
++  static const bool trace_pose = [] {
++    const char * value = std::getenv("EV_TRACE_POSE");
++    return value && std::string(value) == "1";
++  }();
++  const auto stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
++  if (trace_pose) {
++    RCLCPP_INFO(get_logger(), "POSE_TRACE stage=ndt_receive scan_ns=%lld ros_ns=%lld",
++      static_cast<long long>(stamp_ns), static_cast<long long>(now().nanoseconds()));
++  }
++  RCLCPP_DEBUG(get_logger(), "cloudReceived");
+   pcl::PointCloud<pcl::PointXYZI>::Ptr cloud_ptr(new pcl::PointCloud<pcl::PointXYZI>);
+   pcl::fromROSMsg(*msg, *cloud_ptr);
+ 
+@@ -446,6 +478,9 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
+       tmp.push_back(p);
+     }
+   }
++  if (tmp.empty()) {
++    return;
++  }
+   pcl::PointCloud<pcl::PointXYZI>::Ptr tmp_ptr(new pcl::PointCloud<pcl::PointXYZI>(tmp));
+   registration_->setInputSource(tmp_ptr);
+ 
+@@ -466,11 +501,19 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
+     RCLCPP_WARN(get_logger(), "The registration didn't converge.");
+     return;
+   }
++  if (!std::isfinite(fitness_score)) {
++    RCLCPP_WARN(get_logger(), "The registration returned a non-finite fitness score.");
++    return;
++  }
+   if (fitness_score > score_threshold_) {
+     RCLCPP_WARN(get_logger(), "The fitness score is over %lf.", score_threshold_);
++    if (require_scan_match_) {
++      return;
++    }
+   }
+ 
+   Eigen::Matrix4f final_transformation = registration_->getFinalTransformation();
++  if (!final_transformation.allFinite()) {return;}
+   Eigen::Matrix3d rot_mat = final_transformation.block<3, 3>(0, 0).cast<double>();
+   Eigen::Quaterniond quat_eig(rot_mat);
+   geometry_msgs::msg::Quaternion quat_msg = tf2::toMsg(quat_eig);
+@@ -481,7 +524,13 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
+   corrent_pose_with_cov_stamped_ptr_->pose.pose.position.y = static_cast<double>(final_transformation(1, 3));
+   corrent_pose_with_cov_stamped_ptr_->pose.pose.position.z = static_cast<double>(final_transformation(2, 3));
+   corrent_pose_with_cov_stamped_ptr_->pose.pose.orientation = quat_msg;
++  const auto publish_ns = trace_pose ? now().nanoseconds() : 0;
+   pose_pub_->publish(*corrent_pose_with_cov_stamped_ptr_);
++  if (trace_pose) {
++    RCLCPP_INFO(get_logger(), "POSE_TRACE stage=ndt_publish scan_ns=%lld ros_ns=%lld align_ms=%.3f",
++      static_cast<long long>(stamp_ns), static_cast<long long>(publish_ns),
++      (time_align_end - time_align_start).seconds() * 1000.);
++  }
+ 
+   geometry_msgs::msg::TransformStamped transform_stamped;
+   transform_stamped.header.stamp = msg->header.stamp;
+@@ -493,12 +542,14 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
+   transform_stamped.transform.rotation = quat_msg;
+   broadcaster_.sendTransform(transform_stamped);
+ 
+-  geometry_msgs::msg::PoseStamped::SharedPtr pose_stamped_ptr(new geometry_msgs::msg::PoseStamped);
+-  pose_stamped_ptr->header.stamp = msg->header.stamp;
+-  pose_stamped_ptr->header.frame_id = global_frame_id_;
+-  pose_stamped_ptr->pose = corrent_pose_with_cov_stamped_ptr_->pose.pose;
+-  path_ptr_->poses.push_back(*pose_stamped_ptr);
+-  path_pub_->publish(*path_ptr_);
++  if (publish_path_) {
++    geometry_msgs::msg::PoseStamped pose_stamped;
++    pose_stamped.header.stamp = msg->header.stamp;
++    pose_stamped.header.frame_id = global_frame_id_;
++    pose_stamped.pose = corrent_pose_with_cov_stamped_ptr_->pose.pose;
++    path_ptr_->poses.push_back(pose_stamped);
++    path_pub_->publish(*path_ptr_);
++  }
+ 
+   last_scan_ptr_ = msg;
+ 
